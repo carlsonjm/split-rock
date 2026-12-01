@@ -437,8 +437,16 @@ QVariantMap SystemUpdate::Plan::toMap() const
                                      {QStringLiteral("size"), bytes > 0 ? Chore::size(std::max<qint64>(1, bytes / 1024)) : QString()}});
     for (const Package &p : list) {
         const QVariantMap row = packageRow(p);
-        if (!p.piece.isEmpty())
-            pieces.append(row);
+        // One row a piece: two kernels updating together read as one, which
+        // says the step when either takes one.
+        if (!p.piece.isEmpty()) {
+            auto same = std::find_if(pieces.begin(), pieces.end(),
+                                     [&p](const QVariant &r) { return r.toMap().value(QStringLiteral("piece")) == p.piece; });
+            if (same == pieces.end())
+                pieces.append(row);
+            else if (p.step && !same->toMap().value(QStringLiteral("step")).toBool())
+                *same = row;
+        }
         rows.append(row);
     }
     return {{QStringLiteral("system"), system},

@@ -393,7 +393,7 @@ private Q_SLOTS:
     void aBigPieceNeverShowsABuildsOwnString()
     {
         const SystemUpdate::Plan plan = SystemUpdate::readLook(
-            QStringLiteral("@@ system\nlinux-cachyos 6.18.65-1 -> 6.18.66-1\n"
+            QStringLiteral("@@ system\nlinux-cachyos 7.3.6-1 -> 7.3.7-1\nlinux-cachyos-lts 6.18.65-1 -> 6.18.66-1\n"
                            "shuffle-plasma 1.1.20261130.r977.g8859999-1 -> 1.1.20261130.r978.ga844d48-1\n"
                            "kwin 6.8.3-1 -> 6.9.0-1\n@@ end\n"),
             Now);
@@ -401,6 +401,9 @@ private Q_SLOTS:
         for (const QVariant &row : plan.toMap().value(QStringLiteral("pieces")).toList())
             versions.append(row.toMap().value(QStringLiteral("piece")).toString() + QLatin1Char(':')
                             + row.toMap().value(QStringLiteral("version")).toString());
+        // Two kernels at once are one row.
+        QCOMPARE(versions.count(QStringLiteral("Linux kernel:Small update")), 1);
+        QCOMPARE(versions.size(), 3);
         QVERIFY2(versions.contains(QStringLiteral("Shuffle:Small update")), qPrintable(versions.join(QLatin1Char(','))));
         QVERIFY2(versions.contains(QStringLiteral("Linux kernel:Small update")), qPrintable(versions.join(QLatin1Char(','))));
         QVERIFY2(versions.contains(QStringLiteral("KWin, which draws the windows:6.8 → 6.9 · new version")),
