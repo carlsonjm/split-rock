@@ -1,5 +1,11 @@
 @@ failed
-bluetooth-autoconnect.service
+bluetooth-autoconnect.service|Bluetooth autoconnect
+app-org.onlyoffice.desktopeditors@4ae561bd5944c4812c024a6f3629bb.service|ONLYOFFICE - Desktop editors
+@@ launchers
+org.onlyoffice.desktopeditors	0	ONLYOFFICE			/usr/bin/onlyoffice-desktopeditors %U
+org.kde.gwenview_importer	1	Gwenview Importer	gwenview		gwenview_importer
+org.kde.gwenview	0	Gwenview			gwenview %U
+org.kde.kate	0	Kate			kate -b %U
 @@ disk
 500000000 48000000
 @@ drive
@@ -25,7 +31,7 @@ yes
 @@ pacnew
 /etc/pacman.conf.pacnew
 @@ crashes
-[{"time":1,"pid":10,"exe":"/usr/bin/plasmashell"},{"time":2,"pid":11,"exe":"/usr/bin/plasmashell"},{"time":3,"pid":12,"exe":"/usr/bin/kwin_wayland"}]
+[{"time":1,"pid":10,"exe":"/usr/bin/plasmashell"},{"time":2,"pid":11,"exe":"/usr/bin/plasmashell"},{"time":3,"pid":12,"exe":"/usr/bin/kwin_wayland"},{"time":120000000,"pid":13,"exe":"/opt/onlyoffice/desktopeditors/DesktopEditors"},{"time":240000000,"pid":14,"exe":"/opt/onlyoffice/desktopeditors/DesktopEditors"},{"time":360000000,"pid":15,"exe":"/usr/bin/unknown_tool"}]
 @@ pkgcache
 7340032
 @@ end

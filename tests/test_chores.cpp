@@ -1233,6 +1233,17 @@ private Q_SLOTS:
         QCOMPARE(items.first().id, QStringLiteral("services"));
         QCOMPARE(byId.value(QStringLiteral("services")).state, QStringLiteral("bad"));
         QVERIFY(byId.value(QStringLiteral("services")).question.contains(QStringLiteral("bluetooth-autoconnect.service")));
+        // Services and crashes are named as a person knows them: an app by
+        // its launcher, any other service by its description, the desktop's
+        // own parts by what they are. The question keeps the raw names.
+        QCOMPARE(byId.value(QStringLiteral("services")).detail,
+                 QStringLiteral("2 didn't start: Bluetooth autoconnect, ONLYOFFICE."));
+        QVERIFY(byId.value(QStringLiteral("services")).question.contains(
+            QStringLiteral("ONLYOFFICE (app-org.onlyoffice.desktopeditors@4ae561bd5944c4812c024a6f3629bb.service)")));
+        QCOMPARE(byId.value(QStringLiteral("crashes")).detail,
+                 QStringLiteral("6 this week: ONLYOFFICE (2), the desktop (2), the window manager."));
+        QVERIFY(byId.value(QStringLiteral("crashes")).question.contains(QStringLiteral("the desktop (plasmashell) (2 times)")));
+        QVERIFY(byId.value(QStringLiteral("crashes")).question.contains(QStringLiteral("plasmashell is the desktop itself")));
         QCOMPARE(byId.value(QStringLiteral("space")).state, QStringLiteral("warn"));
         QCOMPARE(byId.value(QStringLiteral("space")).action, QStringLiteral("space"));
         QCOMPARE(byId.value(QStringLiteral("drive")).state, QStringLiteral("good"));
@@ -1245,7 +1256,6 @@ private Q_SLOTS:
         QCOMPARE(byId.value(QStringLiteral("settings")).state, QStringLiteral("good"));
         QVERIFY(byId.value(QStringLiteral("settings")).detail.contains(QStringLiteral("Yours stay in use")));
         QVERIFY(!byId.value(QStringLiteral("settings")).question.isEmpty());
-        QVERIFY(byId.value(QStringLiteral("crashes")).detail.contains(QStringLiteral("plasmashell (2)")));
         QCOMPARE(byId.value(QStringLiteral("pkgcache")).action, QStringLiteral("space"));
 
         // The Space row follows the Notice setting, as Core's Storage does:
@@ -1274,6 +1284,57 @@ private Q_SLOTS:
         QVERIFY(std::any_of(without.cbegin(), without.cend(), [](const auto &i) {
             return i.id == QLatin1String("restore") && i.state == QLatin1String("warn");
         }));
+    }
+
+    // Raw unit and program names become the names a person knows.
+    void theHealthCheckNamesAppsAsAPersonKnowsThem()
+    {
+        const QString launchers = QStringLiteral(
+            "@@ launchers\n"
+            "org.example.my-app\t0\tMy App\t\t\tmyapp\n"
+            "org.example.Viewer\t0\tViewer\t\t\tflatpak run org.example.Viewer\n"
+            "org.kde.discover.notifier\t1\tDiscover Notifier\t\t\tdiscover-notifier\n"
+            "org.kde.kate\t0\tKate\t\t\tenv QT_X=1 /usr/bin/kate -b %U\n"
+            "one.reader\t0\tOne Reader\t\t\tone\n"
+            "two.reader\t0\tTwo Reader\t\t\ttwo\n"
+            "org.kde.gwenview_importer\t1\tGwenview Importer\tgwenview\t\tgwenview_importer\n"
+            "org.kde.gwenview\t0\tGwenview\t\t\tgwenview %U\n");
+        const auto item = [&launchers](const QString &id, const QString &section) {
+            for (const HealthCheck::Item &i : HealthCheck::readLook(launchers + section + QStringLiteral("@@ end\n"), Now)) {
+                if (i.id == id)
+                    return i;
+            }
+            return HealthCheck::Item{};
+        };
+        const auto service = [&item](const QString &failed) {
+            return item(QStringLiteral("services"), QStringLiteral("@@ failed\n") + failed + QLatin1Char('\n')).detail;
+        };
+        // An escaped "-" in the launcher's id, an autostart entry, a scope
+        // the launching program named, and an older look with no description.
+        QCOMPARE(service(QStringLiteral(R"(app-org.example.my\x2dapp@1a2b.service|Something)")),
+                 QStringLiteral("One didn't start: My App."));
+        QCOMPARE(service(QStringLiteral("app-org.kde.discover.notifier@autostart.service|")),
+                 QStringLiteral("One didn't start: Discover Notifier."));
+        QCOMPARE(service(QStringLiteral("app-flatpak-org.example.Viewer-4021.scope|")),
+                 QStringLiteral("One didn't start: Viewer."));
+        QCOMPARE(service(QStringLiteral("app-gone.thing@3f.service|Gone Thing - helper")),
+                 QStringLiteral("One didn't start: Gone Thing - helper."));
+        QCOMPARE(service(QStringLiteral("cups.service")), QStringLiteral("One didn't start: cups."));
+
+        const auto crash = [&item](const QString &exe) {
+            return item(QStringLiteral("crashes"),
+                        QStringLiteral(R"(@@ crashes
+[{"time":1,"pid":1,"exe":"%1"}]
+)").arg(exe)).detail;
+        };
+        QCOMPARE(crash(QStringLiteral("/usr/bin/kate")), QStringLiteral("1 this week: Kate."));
+        QCOMPARE(crash(QStringLiteral("/usr/bin/plasmashell")), QStringLiteral("1 this week: the desktop."));
+        // A hidden helper never names a crash; the visible app does.
+        QCOMPARE(crash(QStringLiteral("/usr/bin/gwenview")), QStringLiteral("1 this week: Gwenview."));
+        // By the id's last part, but not where two launchers could be meant.
+        QCOMPARE(crash(QStringLiteral("/app/bin/Viewer")), QStringLiteral("1 this week: Viewer."));
+        QCOMPARE(crash(QStringLiteral("/usr/bin/reader")), QStringLiteral("1 this week: reader."));
+        QCOMPARE(crash(QStringLiteral("/usr/bin/mystery")), QStringLiteral("1 this week: mystery."));
     }
 
     void theHealthCheckRunsQuietlyOnceAWeek()
@@ -1325,7 +1386,7 @@ private Q_SLOTS:
         QCOMPARE(lines.size(), items.size() + 1);
         QVERIFY(lines.first().startsWith(QStringLiteral("Health check: ")));
         QVERIFY(lines.at(1).startsWith(QStringLiteral("problem  Services: ")));
-        QVERIFY(lines.at(1).contains(QStringLiteral("bluetooth-autoconnect.service")));
+        QVERIFY(lines.at(1).contains(QStringLiteral("Bluetooth autoconnect")));
         QVERIFY(lines.last().startsWith(QStringLiteral("good")));
         QCOMPARE(HealthCheck::report({}).trimmed(), QStringLiteral("Health check: nothing needs a look."));
     }
@@ -1340,7 +1401,7 @@ private Q_SLOTS:
         QCOMPARE(services.size(), 4);
         QCOMPARE(services.at(0), QStringLiteral("problem"));
         QCOMPARE(services.at(1), QStringLiteral("services"));
-        QVERIFY(services.at(3).contains(QStringLiteral("bluetooth-autoconnect.service")));
+        QVERIFY(services.at(3).contains(QStringLiteral("ONLYOFFICE")));
         for (const QString &line : lines)
             QCOMPARE(line.count(QLatin1Char('\t')), 3);
         HealthCheck::Item odd{QStringLiteral("x"), QStringLiteral("A\ttitle"), QStringLiteral("bad"),

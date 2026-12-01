@@ -789,6 +789,12 @@ page and in the notebook opens each.
   at, which follows the Notice setting, so the two never disagree; settings
   files an update left beside the person's own are listed but not counted as
   something to look at, as the person has nothing to do about them.
+  It names what it found as the person knows it, never by a raw unit or
+  program name: a failed app's service by its launcher's Name, any other
+  service by its description, a crashed program by the one visible launcher
+  that runs it, has its id or its StartupWMClass, and the desktop's own
+  programs by what they are ("the desktop" for plasmashell). The question
+  copied for help keeps the raw names beside them for whoever answers it.
 - **Community apps** is retired: the product owner judged it not worth its
   place. Search, Ask and the assistant no longer offer it, and Check for
   updates says how many AUR apps have updates of their own and leaves them to
