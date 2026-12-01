@@ -589,12 +589,20 @@ private Q_SLOTS:
                                        QStringLiteral("my airpods won't pair"), QStringLiteral("my wifi keeps dropping")})
             QCOMPARE(helperFor(trouble, context().cards), QStringLiteral("health"));
         QCOMPARE(helperFor(QStringLiteral("how do I turn up the volume"), context().cards), QString());
-        // An answer that says what it can't see is put right beneath.
+        // Whether updates are waiting is the Update card's to say: the model
+        // isn't asked to guess.
         const QString date = QStringLiteral("is my computer up to date");
         model.answers.insert(date, QStringLiteral("Yes, your computer is up to date."));
         run = ask(desk, date);
-        QVERIFY(run.said.contains(QLatin1String("I can't see that from here")));
+        QVERIFY(!run.said.contains(QLatin1String("Yes, your computer")));
+        QVERIFY(!run.said.contains(QLatin1String("I can't see that from here")));
+        QVERIFY(run.said.contains(QLatin1String("just below, is looking now")));
         QCOMPARE(tools.proposals.last().value(QStringLiteral("card")).toString(), QStringLiteral("update"));
+        // An answer that says what it can't see is put right beneath.
+        const QString fine = QStringLiteral("is my computer slow");
+        model.answers.insert(fine, QStringLiteral("No, your computer is fine."));
+        run = ask(desk, fine);
+        QVERIFY(run.said.contains(QLatin1String("I can't see that from here")));
         // Nor does it say what a Helper found, or that one is running.
         QVERIFY(claimsToKnow(QStringLiteral("The Health check is running in the background.")));
         QVERIFY(claimsToKnow(QStringLiteral("Health check is showing no errors, but the restarts continue.")));

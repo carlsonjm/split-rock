@@ -210,8 +210,27 @@ std::pair<QString, QString> readable(const QString &from, const QString &to)
 // "6.7.5-1" to "6.7".
 QString minorOf(const QString &version)
 {
-    const QStringList parts = version.section(QLatin1Char('-'), 0, 0).split(QLatin1Char('.'));
+    const QStringList parts = version.section(QLatin1Char(':'), -1).section(QLatin1Char('-'), 0, 0).split(QLatin1Char('.'));
     return parts.size() >= 2 ? parts.at(0) + QLatin1Char('.') + parts.at(1) : parts.value(0);
+}
+
+// A version a person can read: "6.12.1" stays, a build's own string such as
+// "1.1.20261130.r978.ga844d48" reads as its release, "1.1".
+QString tidy(const QString &version)
+{
+    static const QRegularExpression plain(QStringLiteral("^\\d+(\\.\\d+){0,2}$"));
+    return plain.match(version).hasMatch() ? version : minorOf(version);
+}
+
+// What a big piece's row says of its version: the step it takes, or that it
+// is a smaller update, never a build's own string.
+QString pieceVersion(const QString &from, const QString &to, bool step)
+{
+    if (from.isEmpty())
+        return QStringLiteral("New");
+    if (step)
+        return QStringLiteral("%1 → %2 · new version").arg(minorOf(from), minorOf(to));
+    return QStringLiteral("Small update");
 }
 
 // pacman.log's "[2026-10-01T10:00:00-0500]".
@@ -276,6 +295,7 @@ QVariantMap packageRow(const SystemUpdate::Package &p)
             {QStringLiteral("to"), to},
             {QStringLiteral("size"), p.size > 0 ? Chore::size(std::max<qint64>(1, p.size / 1024)) : QString()},
             {QStringLiteral("piece"), p.piece},
+            {QStringLiteral("version"), pieceVersion(p.from, p.to, p.step)},
             {QStringLiteral("step"), p.step}};
 }
 
@@ -295,9 +315,11 @@ QVariantMap heldMap(const SystemUpdate::Plan &plan)
         const QString word = i >= 0 ? known().at(i).words : p.name;
         const auto [from, to] = readable(p.from, p.to);
         words.append(word);
-        what.append(word + QLatin1Char(' ') + to);
+        what.append(word + QLatin1Char(' ') + tidy(to));
         QVariantMap row = packageRow(p);
         row[QStringLiteral("name")] = word;
+        row[QStringLiteral("from")] = from.isEmpty() ? QString() : tidy(from);
+        row[QStringLiteral("to")] = tidy(to);
         first.append(row);
     }
     if (what.isEmpty()) {
@@ -425,6 +447,12 @@ QVariantMap SystemUpdate::Plan::toMap() const
             {QStringLiteral("named"), namedRows},
             {QStringLiteral("parts"), parts},
             {QStringLiteral("appIds"), appIds},
+            {QStringLiteral("appNames"), [this] {
+                 QStringList names;
+                 for (const QString &id : appIds)
+                     names.append(appName(id));
+                 return names;
+             }()},
             {QStringLiteral("download"), download > 0 ? Chore::size(std::max<qint64>(1, download / 1024)) : QString()},
             {QStringLiteral("desktopRisk"), desktopRisk},
             {QStringLiteral("changed"), changed},

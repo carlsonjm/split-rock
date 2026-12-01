@@ -390,6 +390,23 @@ private Q_SLOTS:
         QCOMPARE(card.value(QStringLiteral("apps")).toString(), QStringLiteral("Apps: Thunderbird, VLC"));
     }
 
+    void aBigPieceNeverShowsABuildsOwnString()
+    {
+        const SystemUpdate::Plan plan = SystemUpdate::readLook(
+            QStringLiteral("@@ system\nlinux-cachyos 6.18.65-1 -> 6.18.66-1\n"
+                           "shuffle-plasma 1.1.20261130.r977.g8859999-1 -> 1.1.20261130.r978.ga844d48-1\n"
+                           "kwin 6.8.3-1 -> 6.9.0-1\n@@ end\n"),
+            Now);
+        QStringList versions;
+        for (const QVariant &row : plan.toMap().value(QStringLiteral("pieces")).toList())
+            versions.append(row.toMap().value(QStringLiteral("piece")).toString() + QLatin1Char(':')
+                            + row.toMap().value(QStringLiteral("version")).toString());
+        QVERIFY2(versions.contains(QStringLiteral("Shuffle:Small update")), qPrintable(versions.join(QLatin1Char(','))));
+        QVERIFY2(versions.contains(QStringLiteral("Linux kernel:Small update")), qPrintable(versions.join(QLatin1Char(','))));
+        QVERIFY2(versions.contains(QStringLiteral("KWin, which draws the windows:6.8 → 6.9 · new version")),
+                 qPrintable(versions.join(QLatin1Char(','))));
+    }
+
     void withoutAHoldNothingWaits()
     {
         const SystemUpdate::Plan plan = SystemUpdate::readLook(fixture(QStringLiteral("look.txt")), Now);
