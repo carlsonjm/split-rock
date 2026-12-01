@@ -144,10 +144,25 @@ QList<Launcher> readLaunchers(const QStringList &lines)
 }
 
 // The program a launcher runs: Exec's first word that is not env or a
-// setting, without its folder.
+// setting, without its folder or the quotes around a path.
 QString program(const QString &exec)
 {
-    for (const QString &word : exec.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+    const QString line = exec.trimmed();
+    QStringList words;
+    for (qsizetype at = 0; at < line.size();) {
+        if (line.at(at) == QLatin1Char(' ')) {
+            ++at;
+            continue;
+        }
+        const bool quoted = line.at(at) == QLatin1Char('"');
+        const qsizetype start = quoted ? at + 1 : at;
+        qsizetype end = line.indexOf(quoted ? QLatin1Char('"') : QLatin1Char(' '), start);
+        if (end < 0)
+            end = line.size();
+        words.append(line.mid(start, end - start));
+        at = end + 1;
+    }
+    for (const QString &word : std::as_const(words)) {
         if (word == QLatin1String("env") || word.contains(QLatin1Char('=')))
             continue;
         return word.section(QLatin1Char('/'), -1);
@@ -224,8 +239,8 @@ const QHash<QString, QString> &desktopParts()
 // A crashed program as a person reads it: the desktop's own part by what it
 // is, an app by its launcher's name, found by the program it runs, then by
 // its id (org.onlyoffice.desktopeditors for DesktopEditors), then by
-// StartupWMClass. Only one launcher at a step counts; with none, the
-// program's own name stands.
+// StartupWMClass, then by a variant of the program's name. Only one launcher
+// at a step counts; with none, the program's name is written as words.
 QString crashName(const QString &exe, const QList<Launcher> &launchers)
 {
     if (const auto part = desktopParts().constFind(exe); part != desktopParts().constEnd())
@@ -242,17 +257,36 @@ QString crashName(const QString &exe, const QList<Launcher> &launchers)
         return found;
     };
     const auto same = [&exe](const QString &word) { return !word.isEmpty() && word.compare(exe, Qt::CaseInsensitive) == 0; };
+    const auto variant = [&exe](const QString &word) {
+        return word.size() > exe.size() + 1 && word.startsWith(exe, Qt::CaseInsensitive)
+            && QStringLiteral("-_.").contains(word.at(exe.size()));
+    };
     for (const QString &found : {only([&](const Launcher &l) { return same(program(l.exec)) || same(program(l.tryExec)); }),
                                  only([&](const Launcher &l) {
                                      return same(l.id) || l.id.endsWith(QLatin1Char('.') + exe, Qt::CaseInsensitive);
                                  }),
-                                 only([&](const Launcher &l) { return same(l.wmClass); })}) {
+                                 only([&](const Launcher &l) { return same(l.wmClass); }),
+                                 // A variant of the same program, as
+                                 // output-browser-gecko is of output-browser.
+                                 only([&](const Launcher &l) {
+                                     return variant(program(l.exec)) || variant(l.id.section(QLatin1Char('.'), -1))
+                                         || variant(l.wmClass);
+                                 })}) {
         if (found == QLatin1String("\n"))
             break;
         if (!found.isEmpty())
             return found;
     }
-    return exe;
+    // With no launcher, the program's name as words: output-browser reads
+    // "Output browser"; one with capitals of its own keeps them.
+    QString words = exe;
+    words.replace(QLatin1Char('-'), QLatin1Char(' ')).replace(QLatin1Char('_'), QLatin1Char(' '));
+    words = words.simplified();
+    if (words.isEmpty())
+        return exe;
+    if (words == words.toLower())
+        words[0] = words.at(0).toUpper();
+    return words;
 }
 
 // The question about this week's crashes, with what Split Rock knows of each

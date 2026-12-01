@@ -1241,7 +1241,7 @@ private Q_SLOTS:
         QVERIFY(byId.value(QStringLiteral("services")).question.contains(
             QStringLiteral("ONLYOFFICE (app-org.onlyoffice.desktopeditors@4ae561bd5944c4812c024a6f3629bb.service)")));
         QCOMPARE(byId.value(QStringLiteral("crashes")).detail,
-                 QStringLiteral("6 this week: ONLYOFFICE (2), the desktop (2), the window manager."));
+                 QStringLiteral("6 this week: ONLYOFFICE (2), the desktop (2), Unknown tool."));
         QVERIFY(byId.value(QStringLiteral("crashes")).question.contains(QStringLiteral("the desktop (plasmashell) (2 times)")));
         QVERIFY(byId.value(QStringLiteral("crashes")).question.contains(QStringLiteral("plasmashell is the desktop itself")));
         QCOMPARE(byId.value(QStringLiteral("space")).state, QStringLiteral("warn"));
@@ -1298,7 +1298,9 @@ private Q_SLOTS:
             "one.reader\t0\tOne Reader\t\t\tone\n"
             "two.reader\t0\tTwo Reader\t\t\ttwo\n"
             "org.kde.gwenview_importer\t1\tGwenview Importer\tgwenview\t\tgwenview_importer\n"
-            "org.kde.gwenview\t0\tGwenview\t\t\tgwenview %U\n");
+            "org.kde.gwenview\t0\tGwenview\t\t\tgwenview %U\n"
+            "org.example.notes\t0\tNotes\t\t\t\"/opt/a/My Apps/notes-app\" %U\n"
+            "output-browser-gecko\t0\tOutput Browser\toutput-browser-gecko\t\t\"/opt/a/kit/run.sh\" %u\n");
         const auto item = [&launchers](const QString &id, const QString &section) {
             for (const HealthCheck::Item &i : HealthCheck::readLook(launchers + section + QStringLiteral("@@ end\n"), Now)) {
                 if (i.id == id)
@@ -1333,8 +1335,13 @@ private Q_SLOTS:
         QCOMPARE(crash(QStringLiteral("/usr/bin/gwenview")), QStringLiteral("1 this week: Gwenview."));
         // By the id's last part, but not where two launchers could be meant.
         QCOMPARE(crash(QStringLiteral("/app/bin/Viewer")), QStringLiteral("1 this week: Viewer."));
-        QCOMPARE(crash(QStringLiteral("/usr/bin/reader")), QStringLiteral("1 this week: reader."));
-        QCOMPARE(crash(QStringLiteral("/usr/bin/mystery")), QStringLiteral("1 this week: mystery."));
+        QCOMPARE(crash(QStringLiteral("/usr/bin/reader")), QStringLiteral("1 this week: Reader."));
+        QCOMPARE(crash(QStringLiteral("/usr/bin/mystery")), QStringLiteral("1 this week: Mystery."));
+        QCOMPARE(crash(QStringLiteral("/opt/x/unknown_helper-tool")), QStringLiteral("1 this week: Unknown helper tool."));
+        QCOMPARE(crash(QStringLiteral("/opt/x/ODDTool")), QStringLiteral("1 this week: ODDTool."));
+        // A quoted path in Exec, and a launcher for a variant of the program.
+        QCOMPARE(crash(QStringLiteral("/opt/a/My Apps/notes-app")), QStringLiteral("1 this week: Notes."));
+        QCOMPARE(crash(QStringLiteral("/opt/a/build/output-browser")), QStringLiteral("1 this week: Output Browser."));
     }
 
     void theHealthCheckRunsQuietlyOnceAWeek()

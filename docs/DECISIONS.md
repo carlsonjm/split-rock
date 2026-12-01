@@ -792,8 +792,10 @@ page and in the notebook opens each.
   It names what it found as the person knows it, never by a raw unit or
   program name: a failed app's service by its launcher's Name, any other
   service by its description, a crashed program by the one visible launcher
-  that runs it, has its id or its StartupWMClass, and the desktop's own
-  programs by what they are ("the desktop" for plasmashell). The question
+  that runs it, has its id or its StartupWMClass, or is a variant of it
+  (output-browser-gecko for output-browser), and the desktop's own programs
+  by what they are ("the desktop" for plasmashell); a program no launcher
+  claims is written as words ("Output browser"). The question
   copied for help keeps the raw names beside them for whoever answers it.
 - **Community apps** is retired: the product owner judged it not worth its
   place. Search, Ask and the assistant no longer offer it, and Check for
