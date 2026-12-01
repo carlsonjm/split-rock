@@ -401,13 +401,12 @@ private Q_SLOTS:
         for (const QVariant &row : plan.toMap().value(QStringLiteral("pieces")).toList())
             versions.append(row.toMap().value(QStringLiteral("piece")).toString() + QLatin1Char(':')
                             + row.toMap().value(QStringLiteral("version")).toString());
-        // Two kernels at once are one row.
-        QCOMPARE(versions.count(QStringLiteral("Linux kernel:Small update")), 1);
-        QCOMPARE(versions.size(), 3);
-        QVERIFY2(versions.contains(QStringLiteral("Shuffle:Small update")), qPrintable(versions.join(QLatin1Char(','))));
-        QVERIFY2(versions.contains(QStringLiteral("Linux kernel:Small update")), qPrintable(versions.join(QLatin1Char(','))));
-        QVERIFY2(versions.contains(QStringLiteral("KWin, which draws the windows:6.8 → 6.9 · new version")),
-                 qPrintable(versions.join(QLatin1Char(','))));
+        const QString all = versions.join(QLatin1Char(','));
+        QVERIFY2(versions.contains(QStringLiteral("Linux kernel:7.3.6 → 7.3.7")), qPrintable(all));
+        QVERIFY2(versions.contains(QStringLiteral("Linux kernel (LTS):6.18.65 → 6.18.66")), qPrintable(all));
+        QVERIFY2(versions.contains(QStringLiteral("Shuffle:Small update")), qPrintable(all));
+        QVERIFY2(versions.contains(QStringLiteral("KWin, which draws the windows:6.8.3 → 6.9.0 · new version")), qPrintable(all));
+        QVERIFY(!all.contains(QLatin1String("2026")));
     }
 
     void withoutAHoldNothingWaits()
