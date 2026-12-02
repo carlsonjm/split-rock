@@ -31,8 +31,33 @@ namespace {
 // Run as the person: nothing here changes anything.
 const QString LookScript = QStringLiteral(R"SH(export LANG=C LC_ALL=C
 echo "@@ failed"
-systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}'
-systemctl --user --failed --no-legend --plain 2>/dev/null | awk '{print $1}'
+# Each unit with its description: unit|description.
+systemctl --failed --no-legend --plain 2>/dev/null | awk '{u = $1; $1 = $2 = $3 = $4 = ""; sub(/^ +/, ""); print u "|" $0}'
+systemctl --user --failed --no-legend --plain 2>/dev/null | awk '{u = $1; $1 = $2 = $3 = $4 = ""; sub(/^ +/, ""); print u "|" $0}'
+echo "@@ launchers"
+# Each launcher, to name apps by what a person sees, between tabs:
+# id, hidden, Name, StartupWMClass, TryExec, Exec. Apps first, so a person's
+# own copy of a launcher wins; autostart entries count as hidden.
+{
+for d in "${XDG_DATA_HOME:-$HOME/.local/share}" $(printf '%s' "${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" | tr ':' ' '); do
+    for f in "$d"/applications/*.desktop; do [ -f "$f" ] && printf '%s\n' "$f"; done
+done
+for f in "${XDG_CONFIG_HOME:-$HOME/.config}"/autostart/*.desktop /etc/xdg/autostart/*.desktop; do
+    [ -f "$f" ] && printf '%s\n' "$f"
+done
+} | xargs -r -d '\n' awk -F= '
+    function flush() { if (id != "" && name != "") printf "%s\t%d\t%s\t%s\t%s\t%s\n", id, hidden, name, wm, te, ex; id = "" }
+    FNR == 1 { flush(); id = FILENAME; sub(/.*\//, "", id); sub(/\.desktop$/, "", id)
+               name = wm = te = ex = ""; hidden = (FILENAME ~ /\/autostart\//); entry = 0 }
+    /^\[/ { entry = ($0 == "[Desktop Entry]"); next }
+    !entry { next }
+    $1 == "Name" && name == "" { name = substr($0, 6) }
+    $1 == "StartupWMClass" { wm = substr($0, 16) }
+    $1 == "TryExec" { te = substr($0, 9) }
+    $1 == "Exec" && ex == "" { ex = substr($0, 6) }
+    ($1 == "NoDisplay" || $1 == "Hidden") && $2 == "true" { hidden = 1 }
+    $1 == "Type" && $2 != "Application" { hidden = 1 }
+    END { flush() }' 2>/dev/null
 echo "@@ disk"
 df -Pk / 2>/dev/null | awk 'NR==2 {print $2, $4}'
 echo "@@ drive"
@@ -88,9 +113,191 @@ QString days(qint64 n)
 const QString Organization = QStringLiteral("split-rock");
 const QString Settings = QStringLiteral("upkeep");
 
+// A launcher from the look's "launchers" lines: what a person sees an app
+// called, and what ties a process or a service to it.
+struct Launcher {
+    QString id;
+    bool hidden = false;
+    QString name;
+    QString wmClass;
+    QString tryExec;
+    QString exec;
+};
+
+QList<Launcher> readLaunchers(const QStringList &lines)
+{
+    QList<Launcher> launchers;
+    QSet<QString> seen;
+    for (const QString &line : lines) {
+        const QStringList parts = line.split(QLatin1Char('\t'));
+        if (parts.size() < 3 || parts.at(0).isEmpty() || parts.at(2).trimmed().isEmpty())
+            continue;
+        // The first launcher with an id is the one in use: a person's own
+        // copy comes before the system's.
+        if (seen.contains(parts.at(0)))
+            continue;
+        seen.insert(parts.at(0));
+        launchers.append({parts.at(0), parts.at(1) == QLatin1String("1"), parts.at(2).trimmed(),
+                          parts.value(3).trimmed(), parts.value(4).trimmed(), parts.mid(5).join(QLatin1Char('\t')).trimmed()});
+    }
+    return launchers;
+}
+
+// The program a launcher runs: Exec's first word that is not env or a
+// setting, without its folder or the quotes around a path.
+QString program(const QString &exec)
+{
+    const QString line = exec.trimmed();
+    QStringList words;
+    for (qsizetype at = 0; at < line.size();) {
+        if (line.at(at) == QLatin1Char(' ')) {
+            ++at;
+            continue;
+        }
+        const bool quoted = line.at(at) == QLatin1Char('"');
+        const qsizetype start = quoted ? at + 1 : at;
+        qsizetype end = line.indexOf(quoted ? QLatin1Char('"') : QLatin1Char(' '), start);
+        if (end < 0)
+            end = line.size();
+        words.append(line.mid(start, end - start));
+        at = end + 1;
+    }
+    for (const QString &word : std::as_const(words)) {
+        if (word == QLatin1String("env") || word.contains(QLatin1Char('=')))
+            continue;
+        return word.section(QLatin1Char('/'), -1);
+    }
+    return {};
+}
+
+// systemd's escape for a unit name: \x2d back to "-".
+QString unescaped(const QString &name)
+{
+    static const QRegularExpression escape(QStringLiteral(R"(\\x([0-9a-fA-F]{2}))"));
+    QString out;
+    qsizetype at = 0;
+    for (auto it = escape.globalMatch(name); it.hasNext();) {
+        const QRegularExpressionMatch m = it.next();
+        out += name.mid(at, m.capturedStart() - at) + QChar(m.captured(1).toInt(nullptr, 16));
+        at = m.capturedEnd();
+    }
+    return out + name.mid(at);
+}
+
+// A failed unit as a person reads it. An app's own unit
+// (app-<launcher>@<instance>.service, app-<launcher>-<instance>.scope, either
+// maybe with the launching program's name first) is named by its launcher;
+// any other by its description; only with neither, its name without ".service".
+QString serviceName(const QString &unit, const QString &description, const QList<Launcher> &launchers)
+{
+    static const QRegularExpression appUnit(QStringLiteral(R"(^app-(.+?)(?:@[^@]*)?\.(?:service|scope)$)"));
+    if (const QRegularExpressionMatch m = appUnit.match(unit); m.hasMatch()) {
+        // Still escaped, a "-" only ever separates: the launching program's
+        // name before the launcher, an instance after it.
+        QStringList candidates;
+        QString body = m.captured(1);
+        for (int i = 0; i < 4 && !body.isEmpty(); ++i) {
+            candidates.append(unescaped(body));
+            if (!body.contains(QLatin1Char('-')))
+                break;
+            candidates.append(unescaped(body.section(QLatin1Char('-'), 1)));
+            body = body.section(QLatin1Char('-'), 0, -2);
+        }
+        for (const QString &candidate : std::as_const(candidates)) {
+            for (const Launcher &launcher : launchers) {
+                if (launcher.id.compare(candidate, Qt::CaseInsensitive) == 0)
+                    return launcher.name;
+            }
+        }
+    }
+    if (!description.trimmed().isEmpty())
+        return description.trimmed();
+    QString name = unit;
+    for (const QLatin1String suffix : {QLatin1String(".service"), QLatin1String(".scope"), QLatin1String(".mount"),
+                                       QLatin1String(".socket"), QLatin1String(".timer")}) {
+        if (name.endsWith(suffix))
+            return name.chopped(suffix.size());
+    }
+    return name;
+}
+
+// The desktop's own programs, which have no launcher a person opens.
+const QHash<QString, QString> &desktopParts()
+{
+    static const QHash<QString, QString> parts{
+        {QStringLiteral("plasmashell"), QStringLiteral("the desktop")},
+        {QStringLiteral("kwin_wayland"), QStringLiteral("the window manager")},
+        {QStringLiteral("kwin_x11"), QStringLiteral("the window manager")},
+        {QStringLiteral("ksecretd"), QStringLiteral("the password keeper")},
+        {QStringLiteral("kwalletd6"), QStringLiteral("the password keeper")},
+        {QStringLiteral("kded6"), QStringLiteral("the desktop's background helper")},
+        {QStringLiteral("xdg-desktop-portal-kde"), QStringLiteral("the desktop's file picker")},
+    };
+    return parts;
+}
+
+// A crashed program as a person reads it: the desktop's own part by what it
+// is, an app by its launcher's name, found by the program it runs, then by
+// its id (org.onlyoffice.desktopeditors for DesktopEditors), then by
+// StartupWMClass, then by a variant of the program's name. Only one launcher
+// at a step counts; with none, the program's name is written as words.
+QString crashName(const QString &exe, const QList<Launcher> &launchers)
+{
+    if (const auto part = desktopParts().constFind(exe); part != desktopParts().constEnd())
+        return *part;
+    const auto only = [&launchers](const auto &matches) -> QString {
+        QString found;
+        for (const Launcher &launcher : launchers) {
+            if (launcher.hidden || !matches(launcher))
+                continue;
+            if (!found.isEmpty() && found != launcher.name)
+                return QStringLiteral("\n"); // more than one
+            found = launcher.name;
+        }
+        return found;
+    };
+    const auto same = [&exe](const QString &word) { return !word.isEmpty() && word.compare(exe, Qt::CaseInsensitive) == 0; };
+    const auto variant = [&exe](const QString &word) {
+        return word.size() > exe.size() + 1 && word.startsWith(exe, Qt::CaseInsensitive)
+            && QStringLiteral("-_.").contains(word.at(exe.size()));
+    };
+    for (const QString &found : {only([&](const Launcher &l) { return same(program(l.exec)) || same(program(l.tryExec)); }),
+                                 only([&](const Launcher &l) {
+                                     return same(l.id) || l.id.endsWith(QLatin1Char('.') + exe, Qt::CaseInsensitive);
+                                 }),
+                                 only([&](const Launcher &l) { return same(l.wmClass); }),
+                                 // A variant of the same program, as
+                                 // output-browser-gecko is of output-browser.
+                                 only([&](const Launcher &l) {
+                                     return variant(program(l.exec)) || variant(l.id.section(QLatin1Char('.'), -1))
+                                         || variant(l.wmClass);
+                                 })}) {
+        if (found == QLatin1String("\n"))
+            break;
+        if (!found.isEmpty())
+            return found;
+    }
+    // With no launcher, the program's name as words: output-browser reads
+    // "Output browser"; one with capitals of its own keeps them.
+    QString words = exe;
+    words.replace(QLatin1Char('-'), QLatin1Char(' ')).replace(QLatin1Char('_'), QLatin1Char(' '));
+    words = words.simplified();
+    if (words.isEmpty())
+        return exe;
+    if (words == words.toLower())
+        words[0] = words.at(0).toUpper();
+    return words;
+}
+
 // The question about this week's crashes, with what Split Rock knows of each
 // app, so the answer is about these apps rather than crashes in general.
-QString crashQuestion(const QList<std::pair<QString, int>> &apps, int total, int together)
+struct Crashed {
+    QString name; ///< As a person reads it.
+    QString exe;  ///< The program, for what Split Rock knows of it.
+    int count = 0;
+};
+
+QString crashQuestion(const QList<Crashed> &apps, int total, int together)
 {
     static const QHash<QString, QString> known{
         {QStringLiteral("xdg-desktop-portal-kde"),
@@ -113,10 +320,11 @@ QString crashQuestion(const QList<std::pair<QString, int>> &apps, int total, int
     QStringList names;
     QStringList about;
     for (qsizetype i = 0; i < std::min<qsizetype>(3, apps.size()); ++i) {
-        const auto &[name, count] = apps.at(i);
-        names.append(count > 1 ? QStringLiteral("%1 (%2 times)").arg(name).arg(count) : name);
-        if (known.contains(name))
-            about.append(QStringLiteral("%1 is %2.").arg(name, known.value(name)));
+        const Crashed &app = apps.at(i);
+        const QString name = app.name == app.exe ? app.name : QStringLiteral("%1 (%2)").arg(app.name, app.exe);
+        names.append(app.count > 1 ? QStringLiteral("%1 (%2 times)").arg(name).arg(app.count) : name);
+        if (known.contains(app.exe))
+            about.append(QStringLiteral("%1 is %2.").arg(app.exe, known.value(app.exe)));
     }
     QString question = QStringLiteral("These apps crashed on my computer this week: %1.").arg(names.join(QStringLiteral(", ")));
     if (!about.isEmpty())
@@ -248,23 +456,36 @@ QString HealthCheck::batteryLook()
 QList<HealthCheck::Item> HealthCheck::readLook(const QString &output, const QDateTime &now, int notice)
 {
     const QMap<QString, QStringList> found = sections(output);
+    const QList<Launcher> launchers = readLaunchers(found.value(QStringLiteral("launchers")));
     QList<Item> items;
 
-    // Services.
+    // Services, by the names a person knows them by; the question keeps
+    // each unit's own name for whoever answers it.
     {
-        QStringList failed = found.value(QStringLiteral("failed"));
-        failed.removeDuplicates();
+        QStringList failed;
+        QStringList named;
+        QStringList asked;
+        for (const QString &line : found.value(QStringLiteral("failed"))) {
+            const QString unit = line.section(QLatin1Char('|'), 0, 0).trimmed();
+            if (unit.isEmpty() || failed.contains(unit))
+                continue;
+            failed.append(unit);
+            const QString name = serviceName(unit, line.section(QLatin1Char('|'), 1), launchers);
+            if (!named.contains(name))
+                named.append(name);
+            asked.append(name == unit ? unit : QStringLiteral("%1 (%2)").arg(name, unit));
+        }
         if (failed.isEmpty()) {
             items.append({QStringLiteral("services"), QStringLiteral("Services"), QStringLiteral("good"),
                           QStringLiteral("Everything that runs in the background started."), {}, {}, {}});
         } else {
-            const QString names = failed.mid(0, 3).join(QStringLiteral(", ")) + (failed.size() > 3 ? QStringLiteral("…") : QString());
+            const QString names = named.mid(0, 3).join(QStringLiteral(", ")) + (named.size() > 3 ? QStringLiteral("…") : QString());
             items.append({QStringLiteral("services"), QStringLiteral("Services"), QStringLiteral("bad"),
                           failed.size() == 1 ? QStringLiteral("One didn't start: %1.").arg(names)
                                              : QStringLiteral("%1 didn't start: %2.").arg(failed.size()).arg(names),
                           QStringLiteral("ask"), QStringLiteral("Ask about it"),
                           QStringLiteral("These background services failed to start on my computer: %1. What do they do, "
-                                         "and does it matter?").arg(failed.join(QStringLiteral(", ")))});
+                                         "and does it matter?").arg(asked.join(QStringLiteral(", ")))});
         }
     }
 
@@ -391,15 +612,20 @@ QList<HealthCheck::Item> HealthCheck::readLook(const QString &output, const QDat
     {
         const QJsonDocument doc = QJsonDocument::fromJson(found.value(QStringLiteral("crashes")).join(QLatin1Char('\n')).toUtf8());
         QMap<QString, int> byApp;
+        QHash<QString, QString> exeOf; // name -> the first program with it
         // Which apps crashed in each minute, to tell crashes that came
         // together, as at a sign-out, from ones that came alone.
         QMap<qint64, QSet<QString>> byMinute;
         QList<std::pair<qint64, QString>> each;
         int total = 0;
         for (const QJsonValue &v : doc.array()) {
-            const QString exe = v.toObject().value(QStringLiteral("exe")).toString().section(QLatin1Char('/'), -1);
-            if (exe.isEmpty())
+            const QString binary = v.toObject().value(QStringLiteral("exe")).toString().section(QLatin1Char('/'), -1);
+            if (binary.isEmpty())
                 continue;
+            // One app, however many programs it crashed in, counts once.
+            const QString exe = crashName(binary, launchers);
+            if (!exeOf.contains(exe))
+                exeOf.insert(exe, binary);
             ++byApp[exe];
             ++total;
             const qint64 minute = qint64(v.toObject().value(QStringLiteral("time")).toDouble() / 60e6);
@@ -414,12 +640,14 @@ QList<HealthCheck::Item> HealthCheck::readLook(const QString &output, const QDat
                 items.append({QStringLiteral("crashes"), QStringLiteral("Crashes"), QStringLiteral("good"),
                               QStringLiteral("Nothing crashed this week."), {}, {}, {}});
             } else {
-                QList<std::pair<QString, int>> apps(byApp.keyValueBegin(), byApp.keyValueEnd());
-                std::sort(apps.begin(), apps.end(), [](const auto &a, const auto &b) { return a.second > b.second; });
+                QList<Crashed> apps;
+                for (auto it = byApp.cbegin(); it != byApp.cend(); ++it)
+                    apps.append({it.key(), exeOf.value(it.key()), it.value()});
+                std::stable_sort(apps.begin(), apps.end(), [](const Crashed &a, const Crashed &b) { return a.count > b.count; });
                 QStringList names;
                 for (qsizetype i = 0; i < std::min<qsizetype>(3, apps.size()); ++i)
-                    names.append(apps.at(i).second > 1 ? QStringLiteral("%1 (%2)").arg(apps.at(i).first).arg(apps.at(i).second)
-                                                       : apps.at(i).first);
+                    names.append(apps.at(i).count > 1 ? QStringLiteral("%1 (%2)").arg(apps.at(i).name).arg(apps.at(i).count)
+                                                      : apps.at(i).name);
                 items.append({QStringLiteral("crashes"), QStringLiteral("Crashes"),
                               total >= 3 ? QStringLiteral("warn") : QStringLiteral("good"),
                               total == 1 ? QStringLiteral("1 this week: %1.").arg(names.join(QStringLiteral(", ")))
