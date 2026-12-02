@@ -210,8 +210,41 @@ std::pair<QString, QString> readable(const QString &from, const QString &to)
 // "6.7.5-1" to "6.7".
 QString minorOf(const QString &version)
 {
-    const QStringList parts = version.section(QLatin1Char('-'), 0, 0).split(QLatin1Char('.'));
+    const QStringList parts = version.section(QLatin1Char(':'), -1).section(QLatin1Char('-'), 0, 0).split(QLatin1Char('.'));
     return parts.size() >= 2 ? parts.at(0) + QLatin1Char('.') + parts.at(1) : parts.value(0);
+}
+
+// A version a person can read: "6.12.1" stays, a build's own string such as
+// "1.1.20261130.r978.ga844d48" reads as its release, "1.1".
+QString tidy(const QString &version)
+{
+    static const QRegularExpression plain(QStringLiteral("^\\d+(\\.\\d+){0,2}$"));
+    return plain.match(version).hasMatch() ? version : minorOf(version);
+}
+
+// What a big piece's row says of its version: the versions it moves between,
+// as people read them; a test build, whose own string has no clean number,
+// is a small update.
+QString pieceVersion(const QString &from, const QString &to, bool step)
+{
+    static const QRegularExpression clean(QStringLiteral("^\\d+(\\.\\d+){0,2}$"));
+    const auto plain = [](const QString &v) { return v.section(QLatin1Char(':'), -1).section(QLatin1Char('-'), 0, 0); };
+    // A test build's own string has no clean number to show.
+    if (!clean.match(plain(to)).hasMatch() || (!from.isEmpty() && !clean.match(plain(from)).hasMatch()))
+        return QStringLiteral("Small update");
+    if (from.isEmpty())
+        return QStringLiteral("New · %1").arg(plain(to));
+    if (plain(from) == plain(to))
+        return QStringLiteral("%1 · new build").arg(plain(to));
+    return QStringLiteral("%1 → %2%3").arg(plain(from), plain(to), step ? QStringLiteral(" · new version") : QString());
+}
+
+// A big piece's name: a long-term kernel beside the usual one says so.
+QString pieceName(const QString &package, const QString &piece)
+{
+    if (piece == QLatin1String("Linux kernel") && package.contains(QLatin1String("-lts")))
+        return QStringLiteral("Linux kernel (LTS)");
+    return piece;
 }
 
 // pacman.log's "[2026-10-01T10:00:00-0500]".
@@ -276,6 +309,7 @@ QVariantMap packageRow(const SystemUpdate::Package &p)
             {QStringLiteral("to"), to},
             {QStringLiteral("size"), p.size > 0 ? Chore::size(std::max<qint64>(1, p.size / 1024)) : QString()},
             {QStringLiteral("piece"), p.piece},
+            {QStringLiteral("version"), pieceVersion(p.from, p.to, p.step)},
             {QStringLiteral("step"), p.step}};
 }
 
@@ -295,9 +329,11 @@ QVariantMap heldMap(const SystemUpdate::Plan &plan)
         const QString word = i >= 0 ? known().at(i).words : p.name;
         const auto [from, to] = readable(p.from, p.to);
         words.append(word);
-        what.append(word + QLatin1Char(' ') + to);
+        what.append(word + QLatin1Char(' ') + tidy(to));
         QVariantMap row = packageRow(p);
         row[QStringLiteral("name")] = word;
+        row[QStringLiteral("from")] = from.isEmpty() ? QString() : tidy(from);
+        row[QStringLiteral("to")] = tidy(to);
         first.append(row);
     }
     if (what.isEmpty()) {
@@ -415,8 +451,16 @@ QVariantMap SystemUpdate::Plan::toMap() const
                                      {QStringLiteral("size"), bytes > 0 ? Chore::size(std::max<qint64>(1, bytes / 1024)) : QString()}});
     for (const Package &p : list) {
         const QVariantMap row = packageRow(p);
-        if (!p.piece.isEmpty())
-            pieces.append(row);
+        // One row a piece: two kernels updating together read as one, which
+        // says the step when either takes one.
+        if (!p.piece.isEmpty()) {
+            auto same = std::find_if(pieces.begin(), pieces.end(),
+                                     [&p](const QVariant &r) { return r.toMap().value(QStringLiteral("piece")) == p.piece; });
+            if (same == pieces.end())
+                pieces.append(row);
+            else if (p.step && !same->toMap().value(QStringLiteral("step")).toBool())
+                *same = row;
+        }
         rows.append(row);
     }
     return {{QStringLiteral("system"), system},
@@ -425,6 +469,12 @@ QVariantMap SystemUpdate::Plan::toMap() const
             {QStringLiteral("named"), namedRows},
             {QStringLiteral("parts"), parts},
             {QStringLiteral("appIds"), appIds},
+            {QStringLiteral("appNames"), [this] {
+                 QStringList names;
+                 for (const QString &id : appIds)
+                     names.append(appName(id));
+                 return names;
+             }()},
             {QStringLiteral("download"), download > 0 ? Chore::size(std::max<qint64>(1, download / 1024)) : QString()},
             {QStringLiteral("desktopRisk"), desktopRisk},
             {QStringLiteral("changed"), changed},
@@ -544,7 +594,7 @@ SystemUpdate::Plan SystemUpdate::readLook(const QString &output, const QDateTime
             package.to = m.captured(3);
             package.step = minorOf(package.from) != minorOf(package.to);
             if (const qsizetype i = knownIndex(name); i >= 0)
-                package.piece = known().at(i).piece;
+                package.piece = pieceName(package.name, known().at(i).piece);
             plan.list.append(package);
             for (qsizetype i = 0; i < known().size(); ++i) {
                 const Known &k = known().at(i);
@@ -588,7 +638,7 @@ SystemUpdate::Plan SystemUpdate::readLook(const QString &output, const QDateTime
             package.to = m.captured(2);
             package.size = size;
             if (const qsizetype i = knownIndex(package.name); i >= 0)
-                package.piece = known().at(i).piece;
+                package.piece = pieceName(package.name, known().at(i).piece);
             plan.list.append(package);
         }
         if (any)

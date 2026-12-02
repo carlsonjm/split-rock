@@ -126,8 +126,7 @@ CardFrame {
                     anchors.right: parent.right
                     anchors.rightMargin: 14
                     anchors.verticalCenter: parent.verticalCenter
-                    text: (modelData.from ? modelData.from + " → " : "New ") + modelData.to
-                          + (modelData.step ? " · new version" : "")
+                    text: modelData.version
                     color: modelData.step ? theme.warn : theme.quiet
                     font.pixelSize: 14
                     font.weight: modelData.step ? Font.Bold : Font.Normal
@@ -315,7 +314,7 @@ CardFrame {
                     width: listScroller.width
                     // The apps people know, by name, and the Flatpak apps.
                     Repeater {
-                        model: card.reading ? (card.plan.named || []).concat((card.plan.appIds || []).map(id => ({ name: id, size: "app" }))) : []
+                        model: card.reading ? (card.plan.named || []).concat((card.plan.appNames || []).map(name => ({ name: name, size: "app" }))) : []
                         Item {
                             width: listColumn.width
                             height: 32

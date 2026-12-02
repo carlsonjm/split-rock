@@ -990,6 +990,19 @@ void FrontDesk::answer(const QString &question, const QString &helper, const QSt
         pointer = QStringLiteral("\n\n%1, just below, %2. It changes nothing until you choose.")
                       .arg(cardTitle(helper), helperDoes(helper));
     }
+    // Whether updates are waiting is what the Update card finds out, so the
+    // desk doesn't let the model guess: the card answers, and the two never
+    // disagree.
+    static const QRegularExpression whetherUpdates(
+        QStringLiteral("\\b(up.to.date|out.of.date|any updates|updates? (waiting|available|pending)|need(s)? (an? |to )?update)"),
+        QRegularExpression::CaseInsensitiveOption);
+    if (helper == QLatin1String("update") && !pointer.isEmpty() && material.isEmpty() && whetherUpdates.match(question).hasMatch()) {
+        say(QStringLiteral("%1, just below, is looking now and says what's waiting, if anything. It changes nothing "
+                           "until you choose.").arg(cardTitle(helper)));
+        say(after);
+        finish(false);
+        return;
+    }
     const int generation = m_generation;
     auto lines = std::make_shared<AnswerLines>();
     m_model->complete(withHistory(system, question, HistoryTurns), {}, AnswerSlot, AnswerTokens,
