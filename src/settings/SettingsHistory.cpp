@@ -62,7 +62,7 @@ QJsonObject SettingsChange::toJson() const
 SettingsChange SettingsChange::fromJson(const QJsonObject &object)
 {
     SettingsChange change;
-    change.when = QDateTime::fromString(object.value(QStringLiteral("when")).toString(), Qt::ISODate);
+    change.when = QDateTime::fromString(object.value(QStringLiteral("when")).toString(), Qt::ISODate).toLocalTime();
     change.file = object.value(QStringLiteral("file")).toString();
     change.group = object.value(QStringLiteral("group")).toString();
     change.key = object.value(QStringLiteral("key")).toString();

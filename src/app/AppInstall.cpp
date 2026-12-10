@@ -200,10 +200,17 @@ const QString FlathubRemoveScript = QStringLiteral(R"SH(export LANG=C LC_ALL=C
 flatpak uninstall -y --noninteractive "$1" 2>&1
 )SH");
 
-// Run as the person: a Flathub app, $1 the remote and $2 its id. Flatpak asks
-// for the password itself when the system's apps need it.
+// Run as the person: a Flathub app, $1 the remote and $2 its id. The
+// person's own installation is used where it has the remote, which needs no
+// password, else the system's, where Flatpak asks for the password itself.
+// Named either way: with the remote in both, Flatpak asks which and, unable
+// to, installs nothing.
 const QString FlathubScript = QStringLiteral(R"SH(export LANG=C LC_ALL=C
-flatpak install -y --noninteractive "$1" "$2" 2>&1
+where=
+if flatpak remotes --user --columns=name 2>/dev/null | grep -qxF -- "$1"; then where=--user
+elif flatpak remotes --system --columns=name 2>/dev/null | grep -qxF -- "$1"; then where=--system
+fi
+flatpak install $where -y --noninteractive "$1" "$2" 2>&1
 )SH");
 
 // Run as the person: what owns the app with the desktop file id $1, as

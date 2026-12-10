@@ -107,7 +107,7 @@ ChangeRunner::Record ChangeRunner::Record::fromJson(const QJsonObject &object)
 {
     Record r;
     r.id = object.value(QStringLiteral("id")).toString();
-    r.made = QDateTime::fromString(object.value(QStringLiteral("made")).toString(), Qt::ISODate);
+    r.made = QDateTime::fromString(object.value(QStringLiteral("made")).toString(), Qt::ISODate).toLocalTime();
     r.proposal = ChangeProposal::fromJson(QJsonDocument(object.value(QStringLiteral("proposal")).toObject()).toJson())
                      .value_or(ChangeProposal{});
     r.status = object.value(QStringLiteral("status")).toString();
@@ -123,7 +123,7 @@ ChangeRunner::Record ChangeRunner::Record::fromJson(const QJsonObject &object)
     }
     const QString undone = object.value(QStringLiteral("undone")).toString();
     if (!undone.isEmpty())
-        r.undone = QDateTime::fromString(undone, Qt::ISODate);
+        r.undone = QDateTime::fromString(undone, Qt::ISODate).toLocalTime();
     return r;
 }
 
