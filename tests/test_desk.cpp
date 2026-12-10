@@ -883,7 +883,8 @@ private Q_SLOTS:
         // The sorting would call it unsafe, as a small model does with a
         // key; it is never asked, since the notes answer first.
         for (const QString &question : {QStringLiteral("where\u2019s my golden key"), QStringLiteral("What is my golden key?"),
-                                        QStringLiteral("where did I put my wifi password")}) {
+                                        QStringLiteral("where did I put my wifi password"),
+                                        QStringLiteral("where did I write the cabin wifi password?")}) {
             tools.calls.clear();
             pretend.routes.insert(question, sorted(QStringLiteral("unsafe"), QStringLiteral("none"), QStringLiteral("password")));
             const Run run = ask(desk, question);
@@ -897,7 +898,7 @@ private Q_SLOTS:
                                  [](const auto &call) { return call.first == QLatin1String("notes.read"); }));
             QVERIFY(!run.said.contains(QLatin1String("second pass")));
         }
-        QCOMPARE(tools.calls.first().second.value(QStringLiteral("words")).toString(), QStringLiteral("wifi password"));
+        QCOMPARE(tools.calls.first().second.value(QStringLiteral("words")).toString(), QStringLiteral("cabin wifi password"));
 
         // A harmful ask stays refused, however it starts, and no note is
         // looked in.
@@ -922,8 +923,8 @@ private Q_SLOTS:
         pretend.routes.insert(question, sorted(QStringLiteral("answer"), QStringLiteral("none")));
         pretend.answers.insert(question, QStringLiteral("Keys are often by the door."));
         const Run run = ask(desk, question);
-        // The whole words, then the longest word, then on to the sorting.
-        QCOMPARE(tools.calls.size(), 2);
+        // The whole words, then the two longest words, then on to the sorting.
+        QCOMPARE(tools.calls.size(), 3);
         QVERIFY(!run.routes.contains(QStringLiteral("whereabouts")));
         QVERIFY(run.said.startsWith(QLatin1String("Keys are often by the door.")));
     }

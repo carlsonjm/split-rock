@@ -1139,8 +1139,9 @@ void FrontDesk::fillCard(const QString &question, const Skill &skill)
 QString FrontDesk::thingAskedFor(const QString &question) const
 {
     static const QRegularExpression ask(
-        QStringLiteral("^\\s*(?:where(?:'?s| is| are| did i (?:put|save|keep|write|note)(?: down)?| have i "
-                       "(?:put|saved|kept|written|noted)(?: down)?)|what(?:'?s| is| was| are))\\s+my\\s+(.+?)[\\s?.!]*$"),
+        QStringLiteral("^\\s*(?:(?:where(?:'?s| is| are)|what(?:'?s| is| was| are))\\s+my"
+                       "|where (?:did i (?:put|save|keep|write|note)|have i (?:put|saved|kept|written|noted))"
+                       "(?: down)?\\s+(?:my|the|our|a|an))\\s+(.+?)[\\s?.!]*$"),
         QRegularExpression::CaseInsensitiveOption);
     const bool notes = std::any_of(m_context.appTools.cbegin(), m_context.appTools.cend(), [](const tools::Tool &tool) {
         return tool.risk == QLatin1String("read") && tool.name.endsWith(QLatin1String(".search"));
@@ -1159,16 +1160,18 @@ void FrontDesk::lookInNotes(const QString &thing, std::function<void(const QStri
     const auto search = std::find_if(m_context.appTools.cbegin(), m_context.appTools.cend(), [](const tools::Tool &tool) {
         return tool.risk == QLatin1String("read") && tool.name.endsWith(QLatin1String(".search"));
     });
-    // The whole thing first, then its longest word, so "golden key" finds a
-    // note that says "the Golden Key".
+    // The whole thing first, then its two longest words, so "golden key"
+    // finds a note that says "the Golden Key" and "cabin wifi password" one
+    // headed "Cabin" that never says "password".
     QStringList tries{thing};
-    QString longest;
-    for (const QString &word : thing.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
-        if (word.size() > longest.size())
-            longest = word;
+    QStringList words = thing.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    std::stable_sort(words.begin(), words.end(), [](const QString &a, const QString &b) { return a.size() > b.size(); });
+    for (const QString &word : std::as_const(words)) {
+        if (tries.size() >= 3)
+            break;
+        if (word.size() >= 4 && !tries.contains(word, Qt::CaseInsensitive))
+            tries.append(word);
     }
-    if (longest.size() >= 4 && longest != thing)
-        tries.append(longest);
     const QString name = search->name;
     auto next = std::make_shared<std::function<void(int)>>();
     *next = [this, name, tries, done, next](int at) {
